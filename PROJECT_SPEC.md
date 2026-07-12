@@ -561,47 +561,47 @@ Possible results:
 ```text
 No OT
 
-OT ≤ 30 Minutes
+OT ≤ 0.5 Hours
 
-OT > 30 Minutes
+OT > 0.5 Hours
 ```
 
 ---
 
-### OT ≤ 30 Minutes
+### OT ≤ 0.5 Hours
 
 Condition:
 
 ```text
-Overtime ≤ 30 minutes
+Overtime ≤ 0.5 hours
 ```
 
 Result:
 
 ```text
-OT Status
+Issue
 
-OT ≤ 30 Minutes - Log Only
+Overtime - Log Only
 ```
 
 This record should be logged but normally does not require additional HR follow-up.
 
 ---
 
-### OT > 30 Minutes
+### OT > 0.5 Hours
 
 Condition:
 
 ```text
-Overtime > 30 minutes
+Overtime > 0.5 hours
 ```
 
 Result:
 
 ```text
-OT Status
+Issue
 
-OT > 30 Minutes - Review
+Overtime - Review
 ```
 
 These records should be highlighted for HR review to verify whether the overtime is legitimate or caused by missing or incorrect punches.
@@ -647,7 +647,7 @@ Columns:
 | Lunch Minutes | Original lunch duration |
 | Adjusted Lunch Minutes | Lunch duration after automatic adjustment |
 | Adjusted Work Hours | Calculated work hours after adjustment |
-| Overtime Minutes | Preliminary overtime |
+| Overtime Hours | Preliminary overtime in hours |
 | OT Status | Overtime classification |
 | Auto Adjusted | Indicates whether automatic recovery occurred |
 | Notes | Explanation of automatic adjustments |
@@ -895,7 +895,7 @@ Example questions include:
 ### Overtime
 
 - Who worked overtime today?
-- Which employees exceeded 30 minutes of overtime?
+- Which employees exceeded 0.5 hours of overtime?
 - Show all employees with overtime this week.
 
 ---

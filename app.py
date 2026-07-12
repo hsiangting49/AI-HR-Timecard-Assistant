@@ -125,17 +125,15 @@ DAILY_COLUMNS = [
     "Employee",
     "Date",
     "Source",
-    "Punch Count",
-    "Original Punches",
-    "Suggested Four Times",
+    "Original Raw Records",
     "Issue",
-    "Final Four Times",
+    "Suggested Four Times",
+    "Lunch Minutes",
+    "Adjusted Lunch Minutes",
     "Adjusted Work Hours",
-    "Overtime Minutes",
-    "OT Status",
-    "Auto Adjusted",
-    "Status",
+    "Overtime Hours",
     "Notes",
+    "Status",
 ]
 
 EMPTY_FILTERS = {
@@ -143,7 +141,6 @@ EMPTY_FILTERS = {
     "sources": [],
     "statuses": [],
     "issues": [],
-    "ot_statuses": [],
 }
 
 if "ai_messages" not in st.session_state:
@@ -159,9 +156,23 @@ def clear_filters():
         "filter_sources",
         "filter_statuses",
         "filter_issues",
-        "filter_ot_statuses",
     ):
         st.session_state[widget_key] = []
+
+
+def highlight_overtime(dataframe: pd.DataFrame):
+    """Highlight overtime above the 0.5-hour review threshold."""
+    if "Overtime Hours" not in dataframe.columns:
+        return dataframe
+
+    return dataframe.style.map(
+        lambda value: (
+            "background-color: #fee2e2; color: #b91c1c; font-weight: 700;"
+            if pd.notna(value) and float(value) > 0.5
+            else ""
+        ),
+        subset=["Overtime Hours"],
+    )
 
 
 st.title("🤖 AI HR Timecard Assistant")
@@ -233,7 +244,6 @@ with main_area:
     employee_options = []
     status_options = []
     issue_options = []
-    ot_options = []
 
     if has_data:
         source_options = sorted(
@@ -252,9 +262,6 @@ with main_area:
             for issue in str(issue_text).split(";")
             if issue.strip() and issue.strip() != "Normal"
         })
-        ot_options = sorted(
-            daily_review_df["OT Status"].dropna().astype(str).unique().tolist()
-        )
 
     with st.container(border=True):
         section_header, export_col = st.columns([5, 1.15])
@@ -309,12 +316,6 @@ with main_area:
                         disabled=not has_data,
                         key="filter_issues",
                     )
-                    selected_ot_statuses = st.multiselect(
-                        "OT Status",
-                        ot_options,
-                        disabled=not has_data,
-                        key="filter_ot_statuses",
-                    )
                     apply_filters = st.form_submit_button(
                         "Apply Filters",
                         type="primary",
@@ -334,7 +335,6 @@ with main_area:
                 "sources": selected_sources,
                 "statuses": selected_statuses,
                 "issues": selected_issues,
-                "ot_statuses": selected_ot_statuses,
             }
 
         applied = st.session_state.applied_filters if has_data else EMPTY_FILTERS
@@ -362,15 +362,9 @@ with main_area:
                     issue_pattern, regex=True, na=False
                 )
             ]
-        if applied["ot_statuses"]:
-            filtered_daily_df = filtered_daily_df[
-                filtered_daily_df["OT Status"].isin(applied["ot_statuses"])
-            ]
-
         if has_data:
             filtered_exception_df = filtered_daily_df[
-                (filtered_daily_df["Status"] != "Normal")
-                | (filtered_daily_df["OT Status"] == "OT > 30 Min - Review")
+                filtered_daily_df["Issue"] != "Normal"
             ].copy()
         else:
             filtered_exception_df = daily_review_df.copy()
@@ -391,11 +385,6 @@ with main_area:
             filtered_daily_df["Status"].value_counts()
             .rename_axis("Status").reset_index(name="Count")
         )
-        filtered_ot_summary_df = (
-            filtered_daily_df["OT Status"].value_counts()
-            .rename_axis("OT Status").reset_index(name="Count")
-        )
-
         with table_area:
             with st.container(key="table_panel"):
                 if not has_data:
@@ -409,7 +398,7 @@ with main_area:
                     st.caption(f"{len(filtered_daily_df)} merged records displayed.")
                     if has_data:
                         st.dataframe(
-                            filtered_daily_df,
+                            highlight_overtime(filtered_daily_df),
                             width="stretch",
                             hide_index=True,
                             height=520,
@@ -427,7 +416,7 @@ with main_area:
                     )
                     if has_data:
                         st.dataframe(
-                            filtered_exception_df,
+                            highlight_overtime(filtered_exception_df),
                             width="stretch",
                             hide_index=True,
                             height=520,
@@ -454,12 +443,6 @@ with main_area:
                             width="stretch",
                             hide_index=True,
                         )
-                    st.markdown("#### Overtime Summary")
-                    st.dataframe(
-                        filtered_ot_summary_df,
-                        width="stretch",
-                        hide_index=True,
-                    )
 
 
 with st.container(key="ai_panel"):
@@ -509,7 +492,7 @@ with st.container(key="ai_panel"):
                             ai_columns = [
                                 "Employee", "Date", "Source", "Issue",
                                 "Suggested Four Times", "Adjusted Work Hours",
-                                "Overtime Minutes", "OT Status", "Auto Adjusted",
+                                "Overtime Hours",
                                 "Status", "Notes",
                             ]
                             ai_df = filtered_daily_df[ai_columns].copy()

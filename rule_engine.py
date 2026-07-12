@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import BinaryIO, Iterable
 
 import pandas as pd
+from openpyxl.styles import Font, PatternFill
 
 
 # ---------------------------------------------------------------------------
@@ -33,7 +34,7 @@ class RuleConfig:
     required_lunch_minutes: int = 30
     recovery_window_minutes: int = 5
     regular_daily_hours: float = 8.0
-    overtime_review_minutes: int = 30
+    overtime_review_hours: float = 0.5
     lunch_forward_cutoff_hour: int = 14  # 2:00 PM
     midday_single_record_hour: int = 11
     midday_single_record_minute: int = 30
@@ -77,6 +78,16 @@ def _format_time(value: object) -> str:
 def _format_record(in_time: object, out_time: object) -> str:
     """Return one raw work segment as IN-OUT."""
     return f"{_format_time(in_time)}-{_format_time(out_time)}"
+
+
+def _format_duration_hours(value: object) -> object:
+    """Format decimal hours as a readable hours-and-minutes duration."""
+    if pd.isna(value):
+        return pd.NA
+
+    total_minutes = round(float(value) * 60)
+    hours, minutes = divmod(total_minutes, 60)
+    return f"{hours} 小時 {minutes} 分鐘"
 
 
 def _unique_join(values: Iterable[str], separator: str = "; ") -> str:
@@ -407,23 +418,30 @@ def _analyze_employee_day(
     lunch_minutes: float | pd._libs.missing.NAType = pd.NA
     adjusted_lunch_minutes: float | pd._libs.missing.NAType = pd.NA
 
+    # Report the recorded lunch duration, not a duration inferred from a
+    # suggested missing-punch correction.
+    if pd.notna(shift1_out) and pd.notna(shift2_in):
+        lunch_minutes = round(
+            (shift2_in - shift1_out).total_seconds() / 60,
+            2,
+        )
+
     if (
         pd.notna(suggested_shift1_out)
         and pd.notna(suggested_shift2_in)
     ):
-        lunch_minutes = round(
+        calculation_lunch_minutes = round(
             (
                 suggested_shift2_in - suggested_shift1_out
             ).total_seconds() / 60,
             2,
         )
-        adjusted_lunch_minutes = lunch_minutes
 
-        if lunch_minutes < 0:
+        if calculation_lunch_minutes < 0:
             issues.append("Invalid Punch Sequence")
             unresolved = True
 
-        elif lunch_minutes < config.accepted_lunch_min_minutes:
+        elif calculation_lunch_minutes < config.accepted_lunch_min_minutes:
             issues.append("Short Lunch")
             auto_adjusted = True
 
@@ -465,8 +483,7 @@ def _analyze_employee_day(
     # ------------------------------------------------------------------
 
     adjusted_work_hours: float | pd._libs.missing.NAType = pd.NA
-    overtime_minutes: int | pd._libs.missing.NAType = pd.NA
-    ot_status = "Cannot Calculate"
+    overtime_hours: float | pd._libs.missing.NAType = pd.NA
 
     suggested_values = [
         suggested_shift1_in,
@@ -490,23 +507,18 @@ def _analyze_employee_day(
                 shift1_hours + shift2_hours,
                 2,
             )
-            overtime_minutes = max(
-                0,
-                round(
-                    (
-                        adjusted_work_hours
-                        - config.regular_daily_hours
-                    )
-                    * 60
+            overtime_hours = round(
+                max(
+                    0.0,
+                    adjusted_work_hours - config.regular_daily_hours,
                 ),
+                2,
             )
 
-            if overtime_minutes == 0:
-                ot_status = "No OT"
-            elif overtime_minutes <= config.overtime_review_minutes:
-                ot_status = "OT ≤ 30 Min - Log Only"
-            else:
-                ot_status = "OT > 30 Min - Review"
+            if overtime_hours > config.overtime_review_hours:
+                issues.append("Overtime - Review")
+            elif overtime_hours > 0:
+                issues.append("Overtime - Log Only")
 
     # ------------------------------------------------------------------
     # Final labels and output fields
@@ -521,15 +533,6 @@ def _analyze_employee_day(
     else:
         status = "Normal"
 
-    original_four_times = " | ".join(
-        [
-            _format_time(shift1_in),
-            _format_time(shift1_out),
-            _format_time(shift2_in),
-            _format_time(shift2_out),
-        ]
-    )
-
     suggested_four_times = " | ".join(
         [
             _format_time(suggested_shift1_in),
@@ -543,17 +546,13 @@ def _analyze_employee_day(
         "Employee": employee,
         "Date": work_date,
         "Source": sources,
-        "Record Count": record_count,
         "Original Raw Records": original_raw_records,
-        "Original Four Times": original_four_times,
         "Issue": issue_text,
         "Suggested Four Times": suggested_four_times,
         "Lunch Minutes": lunch_minutes,
         "Adjusted Lunch Minutes": adjusted_lunch_minutes,
-        "Adjusted Work Hours": adjusted_work_hours,
-        "Overtime Minutes": overtime_minutes,
-        "OT Status": ot_status,
-        "Auto Adjusted": "Yes" if auto_adjusted else "No",
+        "Adjusted Work Hours": _format_duration_hours(adjusted_work_hours),
+        "Overtime Hours": overtime_hours,
         "Notes": _unique_join(notes),
         "Status": status,
     }
@@ -599,26 +598,19 @@ def analyze_timecard_dataframe(
                 "Employee",
                 "Date",
                 "Source",
-                "Record Count",
                 "Original Raw Records",
-                "Original Four Times",
                 "Issue",
                 "Suggested Four Times",
                 "Lunch Minutes",
                 "Adjusted Lunch Minutes",
                 "Adjusted Work Hours",
-                "Overtime Minutes",
-                "OT Status",
-                "Auto Adjusted",
+                "Overtime Hours",
                 "Notes",
                 "Status",
             ]
         )
 
-    needs_attention = (
-        daily_review_df["Status"].ne("Normal")
-        | daily_review_df["OT Status"].eq("OT > 30 Min - Review")
-    )
+    needs_attention = daily_review_df["Issue"].ne("Normal")
 
     exceptions_df = daily_review_df[needs_attention].copy()
 
@@ -648,13 +640,6 @@ def analyze_timecard_dataframe(
         .reset_index(name="Count")
     )
 
-    ot_summary_df = (
-        daily_review_df["OT Status"]
-        .value_counts(dropna=False)
-        .rename_axis("OT Status")
-        .reset_index(name="Count")
-    )
-
     overview_df = pd.DataFrame(
         {
             "Metric": [
@@ -664,7 +649,7 @@ def analyze_timecard_dataframe(
                 "Auto Adjusted Records",
                 "Pending Update Records",
                 "Employees with OT",
-                "OT > 30 Min Records",
+                "OT > 0.5 Hours Records",
             ],
             "Value": [
                 int(daily_review_df["Employee"].nunique()),
@@ -675,15 +660,17 @@ def analyze_timecard_dataframe(
                 int(
                     daily_review_df.loc[
                         pd.to_numeric(
-                            daily_review_df["Overtime Minutes"],
+                            daily_review_df["Overtime Hours"],
                             errors="coerce",
                         ).fillna(0).gt(0),
                         "Employee",
                     ].nunique()
                 ),
                 int(
-                    daily_review_df["OT Status"]
-                    .eq("OT > 30 Min - Review")
+                    pd.to_numeric(
+                        daily_review_df["Overtime Hours"],
+                        errors="coerce",
+                    ).fillna(0).gt(config.overtime_review_hours)
                     .sum()
                 ),
             ],
@@ -695,7 +682,6 @@ def analyze_timecard_dataframe(
         "exceptions": exceptions_df,
         "issue_summary": issue_summary_df,
         "status_summary": status_summary_df,
-        "ot_summary": ot_summary_df,
         "overview": overview_df,
         "raw_data": raw_copy,
         "clean_main_work": clean_df,
@@ -744,7 +730,6 @@ def build_excel_report(
             ("Overview", "overview"),
             ("Issue Summary", "issue_summary"),
             ("Status Summary", "status_summary"),
-            ("OT Summary", "ot_summary"),
         ]:
             pd.DataFrame({title: []}).to_excel(
                 writer,
@@ -784,6 +769,28 @@ def build_excel_report(
                     max(max_length + 2, 12),
                     45,
                 )
+
+        # Make overtime requiring review visible in both report sheets.
+        overtime_fill = PatternFill(
+            fill_type="solid",
+            fgColor="FEE2E2",
+        )
+        overtime_font = Font(color="B91C1C", bold=True)
+        for sheet_name in ("Daily Review", "Exceptions"):
+            worksheet = writer.book[sheet_name]
+            headers = {
+                cell.value: cell.column
+                for cell in worksheet[1]
+            }
+            overtime_column = headers.get("Overtime Hours")
+            if overtime_column is None:
+                continue
+
+            for row_number in range(2, worksheet.max_row + 1):
+                cell = worksheet.cell(row=row_number, column=overtime_column)
+                if isinstance(cell.value, (int, float)) and cell.value > 0.5:
+                    cell.fill = overtime_fill
+                    cell.font = overtime_font
 
     output.seek(0)
     return output.getvalue()
