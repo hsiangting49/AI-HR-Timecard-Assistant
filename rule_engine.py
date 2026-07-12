@@ -422,8 +422,7 @@ def _analyze_employee_day(
     # suggested missing-punch correction.
     if pd.notna(shift1_out) and pd.notna(shift2_in):
         lunch_minutes = round(
-            (shift2_in - shift1_out).total_seconds() / 60,
-            2,
+            (shift2_in - shift1_out).total_seconds() / 60
         )
 
     if (
@@ -433,8 +432,7 @@ def _analyze_employee_day(
         calculation_lunch_minutes = round(
             (
                 suggested_shift2_in - suggested_shift1_out
-            ).total_seconds() / 60,
-            2,
+            ).total_seconds() / 60
         )
 
         if calculation_lunch_minutes < 0:
@@ -474,9 +472,7 @@ def _analyze_employee_day(
                     "return time and create a 30-minute lunch."
                 )
 
-            adjusted_lunch_minutes = float(
-                config.required_lunch_minutes
-            )
+            adjusted_lunch_minutes = config.required_lunch_minutes
 
     # ------------------------------------------------------------------
     # Work hours and preliminary overtime
@@ -552,7 +548,7 @@ def _analyze_employee_day(
         "Lunch Minutes": lunch_minutes,
         "Adjusted Lunch Minutes": adjusted_lunch_minutes,
         "Adjusted Work Hours": _format_duration_hours(adjusted_work_hours),
-        "Overtime Hours": overtime_hours,
+        "Overtime Hours": _format_duration_hours(overtime_hours),
         "Notes": _unique_join(notes),
         "Status": status,
     }
@@ -659,19 +655,16 @@ def analyze_timecard_dataframe(
                 int(daily_review_df["Status"].eq("Pending Update").sum()),
                 int(
                     daily_review_df.loc[
-                        pd.to_numeric(
-                            daily_review_df["Overtime Hours"],
-                            errors="coerce",
-                        ).fillna(0).gt(0),
+                        daily_review_df["Issue"].str.contains(
+                            "Overtime", regex=False, na=False
+                        ),
                         "Employee",
                     ].nunique()
                 ),
                 int(
-                    pd.to_numeric(
-                        daily_review_df["Overtime Hours"],
-                        errors="coerce",
-                    ).fillna(0).gt(config.overtime_review_hours)
-                    .sum()
+                    daily_review_df["Issue"].str.contains(
+                        "Overtime - Review", regex=False, na=False
+                    ).sum()
                 ),
             ],
         }
@@ -783,12 +776,17 @@ def build_excel_report(
                 for cell in worksheet[1]
             }
             overtime_column = headers.get("Overtime Hours")
-            if overtime_column is None:
+            issue_column = headers.get("Issue")
+            if overtime_column is None or issue_column is None:
                 continue
 
             for row_number in range(2, worksheet.max_row + 1):
                 cell = worksheet.cell(row=row_number, column=overtime_column)
-                if isinstance(cell.value, (int, float)) and cell.value > 0.5:
+                issue = worksheet.cell(
+                    row=row_number,
+                    column=issue_column,
+                ).value
+                if "Overtime - Review" in str(issue):
                     cell.fill = overtime_fill
                     cell.font = overtime_font
 
