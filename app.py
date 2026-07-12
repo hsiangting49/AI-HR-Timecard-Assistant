@@ -1,6 +1,5 @@
 import json
 import os
-from html import escape
 from io import BytesIO
 
 # PyArrow's default mimalloc allocator can crash on some macOS/Python
@@ -101,59 +100,6 @@ st.markdown(
         min-height: 520px;
         background: white;
     }
-    .timecard-table-wrap {
-        max-height: 520px;
-        overflow: auto;
-        border: 1px solid #e5e7eb;
-        border-radius: 12px;
-    }
-    .timecard-table {
-        width: max-content;
-        min-width: 100%;
-        border-collapse: separate;
-        border-spacing: 0;
-        font-size: 0.88rem;
-    }
-    .timecard-table th {
-        position: sticky;
-        top: 0;
-        z-index: 1;
-        padding: 0.7rem 0.75rem;
-        text-align: left;
-        white-space: nowrap;
-        background: #f8fafc;
-        border-bottom: 1px solid #dbe2ea;
-    }
-    .timecard-table td {
-        max-width: 320px;
-        padding: 0.65rem 0.75rem;
-        vertical-align: top;
-        white-space: nowrap;
-        border-bottom: 1px solid #edf0f4;
-    }
-    .timecard-table tr:last-child td {border-bottom: 0;}
-    .issue-tags {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.35rem;
-        max-width: 360px;
-        white-space: normal;
-    }
-    .issue-tag {
-        display: inline-block;
-        padding: 0.2rem 0.55rem;
-        border: 1px solid transparent;
-        border-radius: 999px;
-        font-size: 0.78rem;
-        font-weight: 600;
-        line-height: 1.35;
-    }
-    .issue-lunch {background: #fef3c7; border-color: #fde68a; color: #92400e;}
-    .issue-overtime {background: #dbeafe; border-color: #bfdbfe; color: #1e40af;}
-    .issue-punch {background: #ede9fe; border-color: #ddd6fe; color: #5b21b6;}
-    .issue-normal {background: #dcfce7; border-color: #bbf7d0; color: #166534;}
-    .issue-other {background: #f3f4f6; border-color: #e5e7eb; color: #374151;}
-    .overtime-review-cell {background: #fee2e2; color: #b91c1c; font-weight: 700;}
     .st-key-filter_panel,
     .st-key-table_panel {
         min-height: 650px;
@@ -214,14 +160,14 @@ def clear_filters():
         st.session_state[widget_key] = []
 
 
-def issue_tag_class(issue: str) -> str:
-    """Return the visual category for one issue label."""
+def issue_color(issue: str) -> str:
+    """Return the pill color for one issue label."""
     if issue == "Normal":
-        return "issue-normal"
+        return "#86efac"
     if "Lunch" in issue:
-        return "issue-lunch"
+        return "#fde68a"
     if "Overtime" in issue:
-        return "issue-overtime"
+        return "#93c5fd"
     if any(
         keyword in issue
         for keyword in (
@@ -229,62 +175,57 @@ def issue_tag_class(issue: str) -> str:
             "Extra", "Auto-Recovered", "Manual Review",
         )
     ):
-        return "issue-punch"
-    return "issue-other"
+        return "#c4b5fd"
+    return "#d1d5db"
 
 
-def format_table_value(value: object) -> str:
-    """Format and escape one value for the custom results table."""
-    if pd.isna(value):
-        return ""
-    if isinstance(value, pd.Timestamp):
-        return escape(value.strftime("%Y-%m-%d"))
-    return escape(str(value))
+def split_issues(value: object) -> list[str]:
+    """Split the rule engine's issue text into individual labels."""
+    return [
+        issue.strip()
+        for issue in str(value).split(";")
+        if issue.strip()
+    ] or ["Normal"]
 
 
 def render_timecard_table(dataframe: pd.DataFrame) -> None:
-    """Render timecard rows with independently colored Issue tags."""
-    header_html = "".join(
-        f"<th>{escape(str(column))}</th>"
-        for column in dataframe.columns
-    )
-    row_html: list[str] = []
+    """Render a sortable, resizable grid with readable issue categories."""
+    display_df = dataframe.copy()
+    display_df["Issue"] = display_df["Issue"].map(split_issues)
+    issue_options = sorted({
+        issue
+        for issues in display_df["Issue"]
+        for issue in issues
+    })
 
-    for _, row in dataframe.iterrows():
-        cells: list[str] = []
-        for column in dataframe.columns:
-            value = row[column]
-            if column == "Issue":
-                issues = [
-                    issue.strip()
-                    for issue in str(value).split(";")
-                    if issue.strip()
-                ] or ["Normal"]
-                tags = "".join(
-                    '<span class="issue-tag '
-                    f'{issue_tag_class(issue)}">{escape(issue)}</span>'
-                    for issue in issues
-                )
-                cells.append(f'<td><div class="issue-tags">{tags}</div></td>')
-                continue
+    def highlight_review(row: pd.Series) -> list[str]:
+        styles = [""] * len(row)
+        if "Overtime - Review" in str(row["Issue"]):
+            overtime_index = display_df.columns.get_loc("Overtime Hours")
+            styles[overtime_index] = "background-color: #fee2e2;"
+        return styles
 
-            cell_class = ""
-            if (
-                column == "Overtime Hours"
-                and "Overtime - Review" in str(row.get("Issue", ""))
-            ):
-                cell_class = ' class="overtime-review-cell"'
-            cells.append(f"<td{cell_class}>{format_table_value(value)}</td>")
-
-        row_html.append(f"<tr>{''.join(cells)}</tr>")
-
-    st.markdown(
-        '<div class="timecard-table-wrap">'
-        '<table class="timecard-table">'
-        f"<thead><tr>{header_html}</tr></thead>"
-        f"<tbody>{''.join(row_html)}</tbody>"
-        "</table></div>",
-        unsafe_allow_html=True,
+    st.dataframe(
+        display_df.style.apply(highlight_review, axis=1),
+        width="stretch",
+        height=520,
+        hide_index=True,
+        column_config={
+            "Employee": st.column_config.TextColumn(width="medium"),
+            "Original Raw Records": st.column_config.TextColumn(width="large"),
+            "Issue": st.column_config.MultiselectColumn(
+                width="large",
+                options=issue_options,
+                color=[issue_color(issue) for issue in issue_options],
+                disabled=True,
+            ),
+            "Suggested Four Times": st.column_config.TextColumn(width="large"),
+            "Notes": st.column_config.TextColumn(
+                width="large",
+                help="Hover over a cell to preview the complete note.",
+            ),
+            "Status": st.column_config.TextColumn(width="medium"),
+        },
     )
 
 
